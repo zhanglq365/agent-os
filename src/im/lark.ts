@@ -2,6 +2,8 @@
  * 飞书接入：WS 长连接收消息 + REST 回消息。
  */
 import * as Lark from '@larksuiteoapi/node-sdk';
+import { parseMentions, type Mention } from "./message-parser.js";
+
 
 export interface IncomingMessage {
   messageId: string;
@@ -12,6 +14,7 @@ export interface IncomingMessage {
   senderOpenId: string;
   rootId: string; // 根消息 ID
   threadId: string; // 话题群线程 ID
+  mentions: Mention[]; // 提及的用户
 }
 
 export interface Bot {
@@ -78,6 +81,7 @@ export function startBot(opts: BotOptions): Bot {
         senderOpenId: data.sender.sender_id?.open_id ?? '',
         rootId: m.root_id ?? '',
         threadId: m.thread_id ?? '',
+        mentions: parseMentions(m.mentions),
       };
       await onMessage(msg, bot);
     },
