@@ -10,11 +10,17 @@ export interface IncomingMessage {
   messageType: string; // 'text' | 'image' | 'post' | ...
   text: string; // text 消息的正文（其他类型为空串）
   senderOpenId: string;
+  rootId: string; // 根消息 ID
+  threadId: string; // 话题群线程 ID
 }
 
 export interface Bot {
   client: Lark.Client;
-  reply: (messageId: string, text: string) => Promise<string | undefined>;
+  reply: (
+    messageId: string,
+    text: string,
+    replyInThread?: boolean // 是否在话题群线程中回复
+  ) => Promise<string | undefined>;
 }
 
 export interface BotOptions {
@@ -47,10 +53,14 @@ export function startBot(opts: BotOptions): Bot {
 
   const bot: Bot = {
     client,
-    async reply(messageId, text) {
+    async reply(messageId, text, replyInThread = false) {
       const res = await client.im.v1.message.reply({
         path: { message_id: messageId },
-        data: { msg_type: 'text', content: JSON.stringify({ text }) },
+        data: {
+          msg_type: 'text',
+          content: JSON.stringify({ text }),
+          ...(replyInThread ? { reply_in_thread: true } : {})
+        },
       });
       return res.data?.message_id;
     },
@@ -66,6 +76,8 @@ export function startBot(opts: BotOptions): Bot {
         messageType: m.message_type,
         text: extractText(m.message_type, m.content),
         senderOpenId: data.sender.sender_id?.open_id ?? '',
+        rootId: m.root_id ?? '',
+        threadId: m.thread_id ?? '',
       };
       await onMessage(msg, bot);
     },
