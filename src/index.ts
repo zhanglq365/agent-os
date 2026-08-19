@@ -74,6 +74,13 @@ async function runCardDemo(
   console.log("[卡片] 任务完成");
 }
 
+function markSessionIdle(sessionId: string): void {
+  if (sessions.get(sessionId)?.status !== "active") return;
+  sessions.transition(sessionId, "idle");
+  console.log(`[会话] id=${sessionId} status=idle`);
+}
+
+
 startBot({
   appId,
   appSecret,
@@ -95,6 +102,27 @@ startBot({
     );
 
 
+    if (session.status === "closed") {
+      await bot.reply(
+        msg.messageId,
+        "这个话题的会话已经关闭，请新开一个话题继续。",
+        hasThread,
+      );
+      return;
+    }
+
+    if (session.status === "active") {
+      await bot.reply(
+        msg.messageId,
+        "当前会话还在执行，请等任务结束后再追问。",
+        hasThread,
+      );
+      return;
+    }
+
+    sessions.transition(session.id, "active");
+
+
     // 图片/文件下载
     const resources = extractResourceKeys(msg.messageType, msg.rawContent);
     for (const res of resources) {
@@ -112,26 +140,38 @@ startBot({
       }
     }
 
-    const cardId = await bot.replyCard(
-      msg.messageId,
-      buildTaskCard({
-        title: "Agent OS 模拟任务",
-        status: "running",
-        progress: 0,
-        detail: "正在准备任务环境",
-      }),
-      hasThread,
-    );
+    let cardId: string | undefined;
+    try {
+      cardId = await bot.replyCard(
+        msg.messageId,
+        buildTaskCard({
+          title: "Agent OS 模拟任务",
+          status: "running",
+          progress: 0,
+          detail: "正在准备任务环境",
+        }),
+        hasThread,
+      );
+    } catch (error) {
+      markSessionIdle(session.id);
+      throw error;
+    }
 
     if (!cardId) {
       console.error("[卡片] 响应里没有 message_id，无法继续更新");
+      markSessionIdle(session.id);
       return;
     }
     console.log(`[卡片] 已发送 message_id=${cardId} inThread=${hasThread}`);
 
     // 让事件回调尽快返回，后续模拟更新在后台继续。
-    void runCardDemo(bot, cardId, resolved).catch((error) => {
-      console.error("[卡片] 演示失败:", (error as Error).message);
-    });
+    void runCardDemo(bot, cardId, resolved)
+      .catch((error) => {
+        console.error("[卡片] 演示失败:", (error as Error).message);
+      })
+      .finally(() => {
+        markSessionIdle(session.id);
+      });
+
   },
 });
