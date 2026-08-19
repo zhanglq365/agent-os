@@ -22,8 +22,24 @@ if (!appId || !appSecret) {
 console.log("Agent OS 启动，正在建立飞书长连接…");
 
 const sessions = new SessionManager();
+const activeRuns = new Map<string, AbortController>();
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function wait(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stopWaiting);
+      resolve(true);
+    }, ms);
+    const stopWaiting = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal.addEventListener("abort", stopWaiting, { once: true });
+  });
+}
+
 
 const DEMO_STEPS = [
   "读取项目结构",
@@ -40,6 +56,7 @@ async function runCardDemo(
   bot: Bot,
   cardId: string,
   resolved: string,
+  signal: AbortSignal,
 ): Promise<void> {
   const activities: string[] = [];
   const updater = new ThrottledCardUpdater(async (card) => {
@@ -48,7 +65,11 @@ async function runCardDemo(
   });
 
   for (const [index, step] of DEMO_STEPS.entries()) {
-    await wait(700);
+    if (!(await wait(700, signal))) {
+      await updater.cancel();
+      console.log("[卡片] 任务已取消");
+      return;
+    }
     activities.push(step);
     const progress = Math.round(((index + 1) / DEMO_STEPS.length) * 90);
     console.log(`[进度] ${progress}% ${step}`);
@@ -138,6 +159,7 @@ startBot({
     }
 
     if (command?.name === "close") {
+      activeRuns.get(session.id)?.abort();
       if (session.status !== "closed") sessions.transition(session.id, "closed");
       await bot.reply(
         msg.messageId,
@@ -146,6 +168,7 @@ startBot({
       );
       return;
     }
+
 
 
 
@@ -168,6 +191,8 @@ startBot({
     }
 
     sessions.transition(session.id, "active");
+    const run = new AbortController();
+    activeRuns.set(session.id, run);
 
 
     // 图片/文件下载
@@ -200,23 +225,26 @@ startBot({
         hasThread,
       );
     } catch (error) {
+      if (activeRuns.get(session.id) === run) activeRuns.delete(session.id)
       markSessionIdle(session.id);
       throw error;
     }
 
     if (!cardId) {
       console.error("[卡片] 响应里没有 message_id，无法继续更新");
+      if (activeRuns.get(session.id) === run) activeRuns.delete(session.id);
       markSessionIdle(session.id);
       return;
     }
     console.log(`[卡片] 已发送 message_id=${cardId} inThread=${hasThread}`);
 
     // 让事件回调尽快返回，后续模拟更新在后台继续。
-    void runCardDemo(bot, cardId, resolved)
+    void runCardDemo(bot, cardId, resolved, run.signal)
       .catch((error) => {
         console.error("[卡片] 演示失败:", (error as Error).message);
       })
       .finally(() => {
+        if (activeRuns.get(session.id) === run) activeRuns.delete(session.id);
         markSessionIdle(session.id);
       });
 
